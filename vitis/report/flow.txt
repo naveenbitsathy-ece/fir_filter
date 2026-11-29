@@ -1,0 +1,8 @@
+Our communication will work in this order:
+1. MATLAB generates four FIR coefficients.
+2. MATLAB converts them into 16-bit Q15 values and sends them to the ZedBoard.
+3. Vitis receives the four coefficients and writes them into the FIR coefficient memory through AXI GPIO.
+4. MATLAB sends input samples one by one.
+5. Vitis transfers each sample to the FIR core.
+6. The FIR core calculates the output.
+7. Vitis reads the output and sends it back to MATLAB.
