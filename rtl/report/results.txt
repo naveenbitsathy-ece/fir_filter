@@ -1,0 +1,81 @@
+
+Loading FIR coefficients into DUT...
+  Coeff[0] = 1362
+  Coeff[1] = 15022
+  Coeff[2] = 15022
+  Coeff[3] = 1362
+
+Running 8 manually editable input samples...
+
+
+Sample 0 | Input = 16384
+    Tap 0: sample=16384 coeff=1362 product=22315008 accumulated=22315008
+    Tap 1: sample=0 coeff=15022 product=0 accumulated=22315008
+    Tap 2: sample=0 coeff=15022 product=0 accumulated=22315008
+    Tap 3: sample=0 coeff=1362 product=0 accumulated=22315008
+  DUT internal: sample_reg=16384 acc_next=22315008
+PASS | Sample 0 | Input = 16384 | Output = 681
+
+Sample 1 | Input = 1900
+    Tap 0: sample=1900 coeff=1362 product=2587800 accumulated=2587800
+    Tap 1: sample=16384 coeff=15022 product=246120448 accumulated=248708248
+    Tap 2: sample=0 coeff=15022 product=0 accumulated=248708248
+    Tap 3: sample=0 coeff=1362 product=0 accumulated=248708248
+  DUT internal: sample_reg=1900 acc_next=248708248
+PASS | Sample 1 | Input = 1900 | Output = 7589
+
+Sample 2 | Input = 2020
+    Tap 0: sample=2020 coeff=1362 product=2751240 accumulated=2751240
+    Tap 1: sample=1900 coeff=15022 product=28541800 accumulated=31293040
+    Tap 2: sample=16384 coeff=15022 product=246120448 accumulated=277413488
+    Tap 3: sample=0 coeff=1362 product=0 accumulated=277413488
+  DUT internal: sample_reg=2020 acc_next=277413488
+PASS | Sample 2 | Input = 2020 | Output = 8465
+
+Sample 3 | Input = 2000
+    Tap 0: sample=2000 coeff=1362 product=2724000 accumulated=2724000
+    Tap 1: sample=2020 coeff=15022 product=30344440 accumulated=33068440
+    Tap 2: sample=1900 coeff=15022 product=28541800 accumulated=61610240
+    Tap 3: sample=16384 coeff=1362 product=22315008 accumulated=83925248
+  DUT internal: sample_reg=2000 acc_next=83925248
+PASS | Sample 3 | Input = 2000 | Output = 2561
+
+Sample 4 | Input = 1900
+    Tap 0: sample=1900 coeff=1362 product=2587800 accumulated=2587800
+    Tap 1: sample=2000 coeff=15022 product=30044000 accumulated=32631800
+    Tap 2: sample=2020 coeff=15022 product=30344440 accumulated=62976240
+    Tap 3: sample=1900 coeff=1362 product=2587800 accumulated=65564040
+  DUT internal: sample_reg=1900 acc_next=65564040
+PASS | Sample 4 | Input = 1900 | Output = 2000
+
+Sample 5 | Input = 2007
+    Tap 0: sample=2007 coeff=1362 product=2733534 accumulated=2733534
+    Tap 1: sample=1900 coeff=15022 product=28541800 accumulated=31275334
+    Tap 2: sample=2000 coeff=15022 product=30044000 accumulated=61319334
+    Tap 3: sample=2020 coeff=1362 product=2751240 accumulated=64070574
+  DUT internal: sample_reg=2007 acc_next=64070574
+PASS | Sample 5 | Input = 2007 | Output = 1955
+
+Sample 6 | Input = 2008
+    Tap 0: sample=2008 coeff=1362 product=2734896 accumulated=2734896
+    Tap 1: sample=2007 coeff=15022 product=30149154 accumulated=32884050
+    Tap 2: sample=1900 coeff=15022 product=28541800 accumulated=61425850
+    Tap 3: sample=2000 coeff=1362 product=2724000 accumulated=64149850
+  DUT internal: sample_reg=2008 acc_next=64149850
+PASS | Sample 6 | Input = 2008 | Output = 1957
+
+Sample 7 | Input = 2009
+    Tap 0: sample=2009 coeff=1362 product=2736258 accumulated=2736258
+    Tap 1: sample=2008 coeff=15022 product=30164176 accumulated=32900434
+    Tap 2: sample=2007 coeff=15022 product=30149154 accumulated=63049588
+    Tap 3: sample=1900 coeff=1362 product=2587800 accumulated=65637388
+  DUT internal: sample_reg=2009 acc_next=65637388
+PASS | Sample 7 | Input = 2009 | Output = 2003
+
+================================
+       FIR SIMULATION REPORT
+================================
+Total samples tested : 8
+Total errors         : 0
+RESULT: ALL TESTS PASSED
+================================

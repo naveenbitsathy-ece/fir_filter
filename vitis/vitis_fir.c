@@ -4,6 +4,7 @@
 #include "xuartps.h"
 #include "xstatus.h"
 #include "xil_types.h"
+#include "xil_printf.h"
 
 /* Hardware configuration */
 #define GPIO_DEVICE_ID       XPAR_AXI_GPIO_0_DEVICE_ID
@@ -158,6 +159,8 @@ static int process_sample(u16 sample, u16 *result)
         }
     }
 
+    xil_printf("FIR result-valid flag: 1\r\n");
+
     /* Read the 16-bit FIR output */
     *result = (u16)(XGpio_DiscreteRead(
                 &Gpio, GPIO_PL_TO_PS_CHANNEL) & 0xFFFFU);
@@ -176,6 +179,8 @@ static int process_sample(u16 sample, u16 *result)
         if (--timeout == 0U)
             return XST_FAILURE;
     }
+
+    xil_printf("FIR result-valid flag: 0\r\n");
 
     return XST_SUCCESS;
 }

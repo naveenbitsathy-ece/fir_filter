@@ -9,6 +9,7 @@ module tb_fir_filter;
     parameter ACC_WIDTH     = 40;
     parameter COEFF_FRAC_BITS = 15;
     parameter ADDR_WIDTH    = 2;
+    parameter SAMPLE_COUNT  = 8;
 
     reg clk;
     reg rst_n;
@@ -26,9 +27,15 @@ module tb_fir_filter;
 
     integer errors;
     integer sample_count;
+    integer i;
 
-    // Expected outputs for impulse response
-    reg signed [DATA_WIDTH-1:0] expected [0:5];
+    // Edit these values to change the stimulus sent to the DUT.
+    reg signed [COEFF_WIDTH-1:0] coefficients [0:N-1];
+    reg signed [DATA_WIDTH-1:0] input_samples [0:SAMPLE_COUNT-1];
+
+    reg signed [DATA_WIDTH-1:0] reference_history [0:N-2];
+    reg signed [DATA_WIDTH-1:0] calculated_output;
+    reg signed [63:0] reference_accumulator;
 
     // DUT instantiation
     fir_filter #(
@@ -72,26 +79,85 @@ module tb_fir_filter;
         end
     endtask
 
-    // Apply input sample and check output
+    // Calculate the expected FIR result from the editable stimulus.
+    task calculate_reference;
+        input signed [DATA_WIDTH-1:0] sample;
+        integer tap;
+        reg signed [DATA_WIDTH-1:0] tap_sample;
+        reg signed [63:0] sample_extended;
+        reg signed [63:0] coefficient_extended;
+        reg signed [63:0] product_term;
+        begin
+            reference_accumulator = 0;
+
+            for (tap = 0; tap < N; tap = tap + 1) begin
+                if (tap == 0)
+                    tap_sample = sample;
+                else
+                    tap_sample = reference_history[tap-1];
+
+                sample_extended =
+                    {{(64-DATA_WIDTH){tap_sample[DATA_WIDTH-1]}},
+                      tap_sample};
+                coefficient_extended =
+                    {{(64-COEFF_WIDTH){coefficients[tap][COEFF_WIDTH-1]}},
+                      coefficients[tap]};
+                product_term = sample_extended * coefficient_extended;
+                reference_accumulator =
+                    reference_accumulator + product_term;
+
+                $display("    Tap %0d: sample=%0d coeff=%0d product=%0d accumulated=%0d",
+                         tap, tap_sample, coefficients[tap],
+                         product_term, reference_accumulator);
+            end
+
+            calculated_output =
+                reference_accumulator >>> COEFF_FRAC_BITS;
+
+            for (tap = N-2; tap > 0; tap = tap - 1)
+                reference_history[tap] =
+                    reference_history[tap-1];
+
+            reference_history[0] = sample;
+        end
+    endtask
+
+    // Apply one input sample, observe the DUT MAC, and check its result.
     task send_sample;
         input signed [DATA_WIDTH-1:0] sample;
-        input signed [DATA_WIDTH-1:0] reference;
         begin
             @(negedge clk);
             in_data  = sample;
             in_valid = 1'b1;
 
+            // The first clock accepts the sample into sample_reg.
             @(posedge clk);
+            @(negedge clk);
             #1;
 
+            calculate_reference(sample);
+
+            $display("  DUT internal: sample_reg=%0d acc_next=%0d",
+                     dut.sample_reg, $signed(dut.acc_next));
+
+            if ($signed(dut.acc_next) !==
+                $signed(reference_accumulator[ACC_WIDTH-1:0])) begin
+                $display("FAIL | Sample %0d | DUT accumulator does not match reference",
+                         sample_count);
+                errors = errors + 1;
+            end
+
+            // The next clock performs the DUT calculation and asserts out_valid.
+            @(posedge clk);
+            #1;
             if (out_valid) begin
-                if (out_data === reference) begin
+                if (out_data === calculated_output) begin
                     $display("PASS | Sample %0d | Input = %0d | Output = %0d",
                              sample_count, sample, out_data);
                 end
                 else begin
                     $display("FAIL | Sample %0d | Expected = %0d | Got = %0d",
-                             sample_count, reference, out_data);
+                             sample_count, calculated_output, out_data);
                     errors = errors + 1;
                 end
             end
@@ -103,8 +169,11 @@ module tb_fir_filter;
 
             sample_count = sample_count + 1;
 
+            // Lower in_valid to acknowledge the DUT result.
             @(negedge clk);
             in_valid = 1'b0;
+            @(posedge clk);
+            #1;
         end
     endtask
 
@@ -123,37 +192,41 @@ module tb_fir_filter;
         errors       = 0;
         sample_count = 0;
 
-        // Expected impulse response:
-        // Coefficients: 1362, 15022, 15022, 1362
-        // Input impulse: 16384
-        expected[0] = 681;
-        expected[1] = 7511;
-        expected[2] = 7511;
-        expected[3] = 681;
-        expected[4] = 0;
-        expected[5] = 0;
+        // Change these coefficients and samples to try different inputs.
+        coefficients[0] = 16'sd1362;
+        coefficients[1] = 16'sd15022;
+        coefficients[2] = 16'sd15022;
+        coefficients[3] = 16'sd1362;
+
+        input_samples[0] = 16'sd16384;
+        input_samples[1] = 16'sd1900;
+        input_samples[2] = 16'sd2020;
+        input_samples[3] = 16'sd2000;
+        input_samples[4] = 16'sd1900;
+        input_samples[5] = 16'sd2007;
+        input_samples[6] = 16'sd2008;
+        input_samples[7] = 16'sd2009;
+
+        for (i = 0; i < N-1; i = i + 1)
+            reference_history[i] = 0;
 
         // Reset
         repeat(3) @(negedge clk);
         rst_n = 1'b1;
 
-        // Load Q15 FIR coefficients
-        $display("\nLoading FIR coefficients...");
+        $display("\nLoading FIR coefficients into DUT...");
+        for (i = 0; i < N; i = i + 1) begin
+            $display("  Coeff[%0d] = %0d", i, coefficients[i]);
+            load_coefficient(i, coefficients[i]);
+        end
 
-        load_coefficient(0, 16'sd1362);
-        load_coefficient(1, 16'sd15022);
-        load_coefficient(2, 16'sd15022);
-        load_coefficient(3, 16'sd1362);
-
-        $display("\nStarting FIR impulse test...\n");
-
-        // Apply impulse followed by zeros
-        send_sample(16'sd16384, expected[0]);
-        send_sample(16'sd0,     expected[1]);
-        send_sample(16'sd0,     expected[2]);
-        send_sample(16'sd0,     expected[3]);
-        send_sample(16'sd0,     expected[4]);
-        send_sample(16'sd0,     expected[5]);
+        $display("\nRunning %0d manually editable input samples...\n",
+                 SAMPLE_COUNT);
+        for (i = 0; i < SAMPLE_COUNT; i = i + 1) begin
+            $display("\nSample %0d | Input = %0d",
+                     i, input_samples[i]);
+            send_sample(input_samples[i]);
+        end
 
         // Simulation summary
         $display("\n================================");

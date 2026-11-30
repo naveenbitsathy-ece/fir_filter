@@ -1,0 +1,88 @@
+gcc tb_vitis.c -o tb_vitis.exe
+.\tb_vitis.exe
+
+
+=====================================
+ FIR VITIS SOFTWARE TESTBENCH
+=====================================
+
+[SETUP] Loading dummy MATLAB data...
+[SETUP] Dummy UART stream loaded.
+
+TEST 1: Coefficient reception
+[PASS] Coefficient UART reception
+[PASS] Coefficient UART reception
+[PASS] Coefficient UART reception
+[PASS] Coefficient UART reception
+[PASS] Four coefficients written
+[PASS] Coefficient addresses are valid
+[PASS] Coefficient stored correctly
+[PASS] Coefficient stored correctly
+[PASS] Coefficient stored correctly
+[PASS] Coefficient stored correctly
+
+Loaded FIR coefficients (Q15):
+  Coeff[0]: 12
+  Coeff[1]: 15022
+  Coeff[2]: 15022
+  Coeff[3]: 1362
+
+TEST 2: Sample reception and processing
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+[PASS] Input sample UART reception
+[PASS] FPGA output reception
+
+Sample No.   Input Sample     FIR Output  
+0            2000             0           
+1            3043             917         
+2            3044             2313        
+3            2156             2874        
+4            1548             2510        
+5            2059             1825        
+6            3235             1744        
+7            3846             2492        
+8            3297             3332        
+9            2311             3409        
+[PASS] All ten samples captured by GPIO
+[PASS] No sample capture overflow
+[PASS] GPIO sample data matches MATLAB data
+[PASS] All output bytes transmitted
+
+TEST 3: UART output transmission
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+[PASS] UART result matches expected output
+
+=====================================
+ TEST SUMMARY
+=====================================
+Total samples processed: 10
+Tests passed : 44
+Tests failed : 0
+
+RESULT: ALL TESTS PASSED!
+=====================================
