@@ -1,0 +1,11 @@
+Vitis sample count: Your Vitis program must receive 4 coefficients followed by 11,520 samples.
+The MATLAB code sends no extra frequency-block markers.
+
+FIR history: The FPGA processes all blocks continuously. The first 16 samples of each block 
+are excluded from amplitude measurement, but they are still included in the normal MATLAB-versus-FPGA sample comparison.
+
+Cutoff frequency: I retained Fc = 100 Hz from your earlier MATLAB code. A four-tap filter may 
+not produce a sharp cutoff. Check its actual response rather than assuming it will strongly reject everything above 100 Hz.
+
+UART timing: The code waits for two output bytes after every sample, matching your existing 
+byte-based UART protocol.
