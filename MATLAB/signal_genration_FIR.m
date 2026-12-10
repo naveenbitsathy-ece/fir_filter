@@ -3,101 +3,143 @@ clc;
 clear;
 close all;
 
-% =========================================================
-% 1. INPUT SIGNAL GENERATION
-% =========================================================
+%% =========================================================
+% 1. DDS FREQUENCY SWEEP CONFIGURATION
+% ==========================================================
 
-NUM_SAMPLES = 256;
-Fs = 1000;
+Fs = 1000;                 % Sampling frequency (Hz)
 
-A1 = 1100;
-f1 = 20;
+START_FREQ = 200;           % Starting frequency (Hz)
+STOP_FREQ  = 500;          % Ending frequency (Hz)
+FREQ_STEP  = 10;           % Frequency increment (Hz)
 
-A2 = 1000;
-f2 = 180;
+AMPLITUDE = 1000;          % Peak amplitude
+SAMPLES_PER_FREQ = 256;     % Samples for each frequency
 
-DC = 2000;
+freq_list = START_FREQ:FREQ_STEP:STOP_FREQ;
 
-n = (0:NUM_SAMPLES-1)';
-t = n/Fs;
+NUM_FREQS = length(freq_list);
+TOTAL_SAMPLES = NUM_FREQS * SAMPLES_PER_FREQ;
 
-x = DC + A1*sin(2*pi*f1*t) ...
-       + A2*sin(2*pi*f2*t);
-
-samples = round(x);
-samples = double(samples(:));
-
-if any(samples < -32768) || any(samples > 32767)
-    error('Input exceeds signed 16-bit range.');
-end
-
-fprintf('\nGenerated %d input samples.\n', NUM_SAMPLES);
+fprintf('\n========== FIR FREQUENCY SWEEP ==========\n');
+fprintf('Sampling Frequency : %d Hz\n', Fs);
+fprintf('Start Frequency    : %d Hz\n', START_FREQ);
+fprintf('Stop Frequency     : %d Hz\n', STOP_FREQ);
+fprintf('Frequency Step     : %d Hz\n', FREQ_STEP);
+fprintf('Number of Frequencies: %d\n', NUM_FREQS);
+fprintf('Samples per Frequency: %d\n', SAMPLES_PER_FREQ);
+fprintf('Total Samples        : %d\n', TOTAL_SAMPLES);
 
 
-% =========================================================
+%% =========================================================
 % 2. FIR COEFFICIENT GENERATION
-% =========================================================
+% ==========================================================
 
 NUM_TAPS = 4;
-Fc = 100;
+Fc = 100;                   % FIR cutoff frequency (Hz)
+fprintf('Cutt off frequency        : %d\n',Fc);
 
 B = 16;
-Q = 2^(B-1);
-
-if NUM_TAPS < 2 || NUM_TAPS ~= floor(NUM_TAPS)
-    error('Invalid number of FIR taps.');
-end
+Q = 2^(B-1);               % Q15 scaling factor
 
 if Fc <= 0 || Fc >= Fs/2
-    error('Invalid cutoff frequency.');
+    error('Cutoff frequency must be between 0 and Fs/2.');
 end
 
 h = zeros(1, NUM_TAPS);
 
-M = (NUM_TAPS-1)/2;
+M = (NUM_TAPS - 1)/2;
 
 for k = 0:NUM_TAPS-1
 
-    if k == M
-        hd = 2*Fc/Fs;
-    else
-        hd = sin(2*pi*Fc/Fs*(k-M)) ...
-             /(pi*(k-M));
-    end
+    % Ideal low-pass impulse response
+    hd = sin(2*pi*Fc/Fs*(k-M)) / (pi*(k-M));
 
+    % Hamming window
     w = 0.54 - 0.46*cos(2*pi*k/(NUM_TAPS-1));
 
     h(k+1) = hd*w;
 
 end
 
+% Normalize coefficients
 h = h/sum(h);
 
+% Convert floating-point coefficients to Q15
 h_fixed = round(h*Q);
 
-if any(h_fixed < -32768) || any(h_fixed > 32767)
-    error('FIR coefficient exceeds signed 16-bit range.');
+% Check signed 16-bit coefficient range
+if any(h_fixed > 32767) || any(h_fixed < -32768)
+    error('A coefficient is outside the signed 16-bit range.');
 end
 
-fprintf('\nFloating-point coefficients:\n');
-disp(h);
+fprintf('\n========== FIR COEFFICIENTS ==========\n');
 
-fprintf('Q15 coefficients:\n');
-disp(h_fixed);
+for k = 1:NUM_TAPS
+    fprintf('h(%d) = %f, Q15 = %d\n', ...
+        k, h(k), h_fixed(k));
+end
 
 
-% =========================================================
-% 3. MATLAB REFERENCE FIR CALCULATION
-% =========================================================
+%% =========================================================
+% 3. DDS INPUT SIGNAL GENERATION
+% ==========================================================
 
-matlab_float_output = zeros(NUM_SAMPLES,1);
-matlab_fixed_output = zeros(NUM_SAMPLES,1);
+% Store all frequency blocks in one continuous sample sequence.
+samples_all = zeros(TOTAL_SAMPLES, 1);
 
-x_history = zeros(NUM_TAPS,1);
+% Store the generated signal for each frequency.
+input_signal = zeros(TOTAL_SAMPLES, 1);
 
-for k = 1:NUM_SAMPLES
+frequency_index = zeros(TOTAL_SAMPLES, 1);
 
-    x_history = [samples(k); ...
+position = 1;
+
+for f = 1:NUM_FREQS
+
+    current_freq = freq_list(f);
+
+    % Time vector for this frequency block
+    n = (0:SAMPLES_PER_FREQ-1)';
+    t = n/Fs;
+
+    % DDS-style digital sine generation
+    x = AMPLITUDE*sin(2*pi*current_freq*t);
+
+    % Convert to signed integer samples
+    x = round(x);
+
+    % Store samples
+    block_indices = position:position+SAMPLES_PER_FREQ-1;
+
+    samples_all(block_indices) = x;
+    input_signal(block_indices) = x;
+    frequency_index(block_indices) = current_freq;
+
+    position = position + SAMPLES_PER_FREQ;
+
+end
+
+% Convert to signed 16-bit samples
+samples_all = int16(samples_all);
+
+fprintf('\nDDS signal generation completed.\n');
+
+
+%% =========================================================
+% 4. MATLAB FLOATING-POINT AND FIXED-POINT REFERENCE
+% ==========================================================
+
+matlab_float_output = zeros(TOTAL_SAMPLES, 1);
+matlab_fixed_output = zeros(TOTAL_SAMPLES, 1);
+
+% Continuous FIR history, matching continuous FPGA processing
+x_history = zeros(NUM_TAPS, 1);
+
+for k = 1:TOTAL_SAMPLES
+
+    % Shift input history
+    x_history = [double(samples_all(k)); ...
                  x_history(1:NUM_TAPS-1)];
 
     acc_float = 0;
@@ -105,162 +147,168 @@ for k = 1:NUM_SAMPLES
 
     for j = 1:NUM_TAPS
 
-        acc_float = acc_float + ...
-                    h(j)*x_history(j);
+        acc_float = acc_float + h(j)*x_history(j);
 
         acc_fixed = acc_fixed + ...
-                    h_fixed(j)*x_history(j);
+            double(h_fixed(j))*x_history(j);
 
     end
 
+    % Floating-point result
     matlab_float_output(k) = acc_float;
 
-    % Q15 scaling
+    % Q15 scaling: arithmetic right shift equivalent
     temp = floor(acc_fixed/Q);
 
-    % Signed 16-bit wrap-around
+    % Wrap result to signed 16-bit range
     temp = mod(temp + 32768, 65536) - 32768;
 
     matlab_fixed_output(k) = temp;
 
 end
 
-fprintf('\nMATLAB FIR reference completed.\n');
+fprintf('MATLAB reference calculation completed.\n');
 
 
-% =========================================================
-% 4. UART COMMUNICATION
-% =========================================================
+%% =========================================================
+% 5. UART CONFIGURATION
+% ==========================================================
 
-portName = 'COM3';
-baudRate = 115200;
-UART_TIMEOUT = 5;
+COM_PORT = 'COM10';
+BAUD_RATE = 115200;
 
-fpga_output = zeros(NUM_SAMPLES,1);
+existing_ports = instrfind('Port', COM_PORT);
+if ~isempty(existing_ports)
+    fclose(existing_ports);
+    delete(existing_ports);
+end
 
-s = serial(portName, ...
-    'BaudRate', baudRate, ...
+sp = serial(COM_PORT, ...
+    'BaudRate', BAUD_RATE, ...
     'DataBits', 8, ...
-    'Parity', 'none', ...
     'StopBits', 1, ...
-    'FlowControl', 'none', ...
-    'Timeout', UART_TIMEOUT, ...
-    'InputBufferSize', 4096);
+    'Parity', 'none', ...
+    'Timeout', 5);
 
-try
+sp.InputBufferSize = 4096;
+sp.OutputBufferSize = 4096;
 
-    fopen(s);
-    flushinput(s);
+fprintf('\nOpening UART port %s...\n', COM_PORT);
 
-    fprintf('\nUART connected: %s\n', portName);
+fopen(sp);
 
-    % -----------------------------------------------------
-    % 4A. SEND COEFFICIENTS
-    % -----------------------------------------------------
+flushinput(sp);
+flushoutput(sp);
 
-    fprintf('\nSending %d FIR coefficients...\n', NUM_TAPS);
-
-    for k = 1:NUM_TAPS
-
-        word = mod(h_fixed(k), 65536);
-
-        lowByte = mod(word, 256);
-        highByte = floor(word/256);
-
-        fwrite(s, uint8([lowByte; highByte]), 'uint8');
-
-        fprintf('Coefficient %d sent: %d\n', ...
-                k-1, h_fixed(k));
-
-    end
-
-    fprintf('All coefficients transmitted.\n');
+fprintf('UART connected successfully.\n');
 
 
-    % -----------------------------------------------------
-    % 4B. SEND INPUT SAMPLES AND RECEIVE OUTPUT
-    % -----------------------------------------------------
+%% =========================================================
+% 6. SEND FIR COEFFICIENTS TO FPGA
+% ==========================================================
 
-    fprintf('\nSending input samples to FPGA...\n');
+fprintf('\nSending FIR coefficients to FPGA...\n');
 
-    for k = 1:NUM_SAMPLES
+for k = 1:NUM_TAPS
 
-        % Convert signed sample to 16-bit word
-        word = mod(samples(k), 65536);
+    % Preserve signed 16-bit coefficient bit pattern
+    coeff_word = int16(h_fixed(k));
 
-        lowByte = mod(word, 256);
-        highByte = floor(word/256);
+    coeff_bytes = typecast(coeff_word, 'uint8');
 
-        % Transmit low byte first
-        fwrite(s, uint8([lowByte; highByte]), 'uint8');
+    % Little-endian transmission
+    fwrite(sp, coeff_bytes, 'uint8');
 
-        fprintf('Sending sample %d: %d\n', k, samples(k));
-
-        % Wait until two response bytes are available
-        start_time = tic;
-
-        while s.BytesAvailable < 2
-
-            if toc(start_time) >= UART_TIMEOUT
-                error('UART timeout at sample %d. Received only %d bytes.', ...
-                      k, s.BytesAvailable);
-            end
-
-            pause(0.001);
-
-        end
-
-        % Read exactly two bytes
-        response = fread(s, 2, 'uint8');
-
-        if numel(response) ~= 2
-            error('Incomplete FPGA response at sample %d.', k);
-        end
-
-        % Reconstruct 16-bit word
-        result = double(response(1)) + ...
-                 256*double(response(2));
-
-        % Convert unsigned to signed
-        if result >= 32768
-            result = result - 65536;
-        end
-
-        fpga_output(k) = result;
-
-        if mod(k,32) == 0 || k == NUM_SAMPLES
-
-            fprintf('Received %d / %d samples\n', ...
-                    k, NUM_SAMPLES);
-
-        end
-
-    end
-
-    fclose(s);
-
-    fprintf('\nUART communication completed.\n');
-
-catch ME
-
-    if strcmp(get(s,'Status'),'open')
-        fclose(s);
-    end
-
-    delete(s);
-    clear s;
-
-    rethrow(ME);
+    fprintf('Coefficient %d sent: %d\n', ...
+        k, h_fixed(k));
 
 end
 
-delete(s);
-clear s;
+fprintf('All coefficients transmitted.\n');
 
 
-% =========================================================
-% 5. COMPARE MATLAB AND FPGA OUTPUTS
-% =========================================================
+%% =========================================================
+% 7. SEND SAMPLES AND RECEIVE FPGA OUTPUT
+% ==========================================================
+
+fpga_output = zeros(TOTAL_SAMPLES, 1);
+
+fprintf('\nStarting FPGA frequency sweep...\n');
+
+for k = 1:TOTAL_SAMPLES
+fprintf('Sending sample %d: %d\n', k, samples_all(k));
+drawnow;
+    % Get current input sample
+    sample_word = int16(samples_all(k));
+
+    % Convert to two little-endian bytes
+    sample_bytes = typecast(sample_word, 'uint8');
+
+    % Send input sample
+    fwrite(sp, sample_bytes, 'uint8');
+
+    % Wait for two output bytes
+    start_wait = tic;
+
+    while sp.BytesAvailable < 2
+
+        if toc(start_wait) > 5
+            fclose(sp);
+            delete(sp);
+            error('UART timeout while waiting for FPGA output.');
+        end
+
+    end
+
+    % Read FPGA output bytes
+    received_bytes = fread(sp, 2, 'uint8');
+
+    if length(received_bytes) ~= 2
+        fclose(sp);
+        delete(sp);
+        error('Incomplete FPGA output received.');
+    end
+
+    % Reconstruct unsigned 16-bit word
+    output_unsigned = uint16(received_bytes(1)) + ...
+        bitshift(uint16(received_bytes(2)), 8);
+
+    % Convert to signed 16-bit value
+    if output_unsigned >= 32768
+        output_signed = double(output_unsigned) - 65536;
+    else
+        output_signed = double(output_unsigned);
+    end
+
+    fpga_output(k) = output_signed;
+
+    % Display progress
+    if mod(k, 256) == 0
+
+        block_number = ceil(k/SAMPLES_PER_FREQ);
+
+        fprintf('Frequency block %d/%d completed. ', ...
+            block_number, NUM_FREQS);
+
+        fprintf('Samples received: %d/%d\n', ...
+            k, TOTAL_SAMPLES);
+
+    end
+
+
+end
+
+% Close UART
+fclose(sp);
+delete(sp);
+clear sp;
+
+fprintf('\nUART communication completed.\n');
+
+
+%% =========================================================
+% 8. MATLAB AND FPGA OUTPUT COMPARISON
+% ==========================================================
 
 error_signal = matlab_fixed_output - fpga_output;
 
@@ -272,125 +320,365 @@ max_error = max(absolute_error);
 
 mean_error = mean(absolute_error);
 
-fprintf('\n========== FIR COMPARISON RESULTS ==========\n');
+fprintf('\n========== FPGA COMPARISON ==========\n');
 
-fprintf('Number of samples      : %d\n', NUM_SAMPLES);
-fprintf('Number of FIR taps     : %d\n', NUM_TAPS);
-fprintf('Maximum absolute error : %g\n', max_error);
-fprintf('Mean absolute error    : %g\n', mean_error);
-fprintf('Mismatched samples     : %d\n', mismatch_count);
+fprintf('Total Samples       : %d\n', TOTAL_SAMPLES);
+fprintf('Mismatch Count      : %d\n', mismatch_count);
+fprintf('Maximum Error       : %f\n', max_error);
+fprintf('Mean Absolute Error : %f\n', mean_error);
 
-if mismatch_count == 0
-    fprintf('RESULT: FPGA MATCHES MATLAB!\n');
+
+%% =========================================================
+% 9. FREQUENCY RESPONSE CALCULATION
+% ==========================================================
+
+% Ignore the first 16 samples of every block.
+% This reduces the effect of the FIR history at block boundaries.
+
+SETTLING_SAMPLES = 16;
+
+input_amplitude = zeros(NUM_FREQS, 1);
+matlab_amplitude = zeros(NUM_FREQS, 1);
+fpga_amplitude = zeros(NUM_FREQS, 1);
+
+gain_matlab = zeros(NUM_FREQS, 1);
+gain_fpga = zeros(NUM_FREQS, 1);
+
+gain_matlab_db = zeros(NUM_FREQS, 1);
+gain_fpga_db = zeros(NUM_FREQS, 1);
+
+for f = 1:NUM_FREQS
+
+    first_index = (f-1)*SAMPLES_PER_FREQ + 1;
+    last_index = f*SAMPLES_PER_FREQ;
+
+    % Remove initial settling samples
+    measurement_indices = ...
+        (first_index + SETTLING_SAMPLES):last_index;
+
+    x_meas = double(input_signal(measurement_indices));
+
+    y_matlab = matlab_fixed_output(measurement_indices);
+
+    y_fpga = fpga_output(measurement_indices);
+
+    % Known-frequency sinusoidal least-squares fit.
+    % Model: y = DC + a*sin(wt) + b*cos(wt)
+
+    current_freq = freq_list(f);
+
+    n_meas = (SETTLING_SAMPLES:SAMPLES_PER_FREQ-1)';
+
+    t_meas = n_meas/Fs;
+
+    w = 2*pi*current_freq;
+
+    fit_matrix = [ones(length(t_meas),1), ...
+                  sin(w*t_meas), ...
+                  cos(w*t_meas)];
+
+    % Input amplitude
+    input_fit = fit_matrix \ x_meas;
+
+    input_amplitude(f) = ...
+        sqrt(input_fit(2)^2 + input_fit(3)^2);
+
+    % MATLAB fixed-point output amplitude
+    matlab_fit = fit_matrix \ y_matlab;
+
+    matlab_amplitude(f) = ...
+        sqrt(matlab_fit(2)^2 + matlab_fit(3)^2);
+
+    % FPGA output amplitude
+    fpga_fit = fit_matrix \ y_fpga;
+
+    fpga_amplitude(f) = ...
+        sqrt(fpga_fit(2)^2 + fpga_fit(3)^2);
+
+    % Gain
+    gain_matlab(f) = ...
+        matlab_amplitude(f)/input_amplitude(f);
+
+    gain_fpga(f) = ...
+        fpga_amplitude(f)/input_amplitude(f);
+
+    % Convert gain to dB
+    gain_matlab_db(f) = 20*log10(max(gain_matlab(f), eps));
+
+    gain_fpga_db(f) = 20*log10(max(gain_fpga(f), eps));
+
+end
+
+fprintf('\nFrequency response calculation completed.\n');
+
+
+%% FPGA OUTPUT FREQUENCY MEASUREMENT
+
+fpga_output_frequency = zeros(NUM_FREQS, 1);
+
+for k = 1:NUM_FREQS
+
+    % Extract samples belonging to this frequency
+    start_idx = (k-1)*SAMPLES_PER_FREQ + SETTLING_SAMPLES + 1;
+    end_idx = k*SAMPLES_PER_FREQ;
+
+    x = double(fpga_output(start_idx:end_idx));
+
+    % Remove DC component
+    x = x - mean(x);
+
+    % Apply Hann window
+    N = length(x);
+    window = 0.5 - 0.5*cos(2*pi*(0:N-1)'/(N-1));
+    x = x .* window;
+
+    % Zero-padded FFT
+    NFFT = 16 * 2^nextpow2(N);
+    X = abs(fft(x, NFFT));
+
+    % Positive frequency spectrum
+    X = X(1:NFFT/2+1);
+
+    % Ignore DC
+    [~, peak_idx] = max(X(2:end));
+    peak_idx = peak_idx + 1;
+
+    % Parabolic peak interpolation
+    if peak_idx > 1 && peak_idx < length(X)
+
+        alpha = log(X(peak_idx-1) + eps);
+        beta  = log(X(peak_idx) + eps);
+        gamma = log(X(peak_idx+1) + eps);
+
+        p = 0.5*(alpha-gamma)/(alpha-2*beta+gamma);
+
+    else
+        p = 0;
+    end
+
+    fpga_output_frequency(k) = ...
+        (peak_idx - 1 + p)*Fs/NFFT;
+
+end
+%% =========================================================
+% 10. FREQUENCY RESPONSE TABLE
+% ==========================================================
+
+frequency_summary = [freq_list(:), ...
+                     input_amplitude, ...
+                     matlab_amplitude, ...
+                     fpga_amplitude, ...
+                     fpga_output_frequency, ...
+                     gain_matlab, ...
+                     gain_fpga, ...
+                     gain_matlab_db, ...
+                     gain_fpga_db];
+
+fprintf('\n========== FREQUENCY RESPONSE ==========\n');
+
+fprintf('Frequency | MATLAB Gain | FPGA Gain (dB)\n');
+
+for f = 1:NUM_FREQS
+
+    fprintf('%8.0f | %11.4f | %14.4f\n', ...
+        freq_list(f), ...
+        gain_matlab_db(f), ...
+        gain_fpga_db(f));
+
+end
+
+
+%% =========================================================
+% 11. EXCEL EXPORT
+% ==========================================================
+
+% Ask user where to save the Excel file
+save_folder = uigetdir(pwd, 'Select folder to save FIR Excel report');
+
+if save_folder == 0
+    fprintf('\nExcel export cancelled by user.\n');
 else
-    fprintf('RESULT: OUTPUT MISMATCH DETECTED.\n');
+
+    filename = fullfile(save_folder, 'FIR_DDS_Frequency_Sweep.xlsx');
+
+    % Results sheet
+    results_header = { ...
+        'Sample Index', ...
+        'Frequency (Hz)', ...
+        'Input Sample', ...
+        'MATLAB Float Output', ...
+        'MATLAB Fixed Output', ...
+        'FPGA Output', ...
+        'Error', ...
+        'Absolute Error'};
+
+    results_data = [(1:TOTAL_SAMPLES)', ...
+                    frequency_index, ...
+                    double(samples_all), ...
+                    matlab_float_output, ...
+                    matlab_fixed_output, ...
+                    fpga_output, ...
+                    error_signal, ...
+                    absolute_error];
+
+    results_cell = [results_header; num2cell(results_data)];
+
+    % Coefficients sheet
+    coeff_header = {'Tap', 'Float Coefficient', 'Q15 Coefficient'};
+
+    coeff_data = [(1:NUM_TAPS)', h(:), h_fixed(:)];
+
+    coeff_cell = [coeff_header; num2cell(coeff_data)];
+
+    % Frequency response sheet
+    frequency_header = { ...
+        'Frequency (Hz)', ...
+        'Input Amplitude', ...
+        'MATLAB Output Amplitude', ...
+        'FPGA Output Amplitude', ...
+        'FPGA Output Frequency (Hz)', ...
+        'MATLAB Gain', ...
+        'FPGA Gain', ...
+        'MATLAB Gain (dB)', ...
+        'FPGA Gain (dB)'};
+
+    frequency_cell = [frequency_header; num2cell(frequency_summary)];
+
+    % Summary sheet
+    summary_cell = {
+        'Parameter', 'Value';
+        'Sampling Frequency (Hz)', Fs;
+        'Cutoff Frequency (Hz)', Fc;
+        'Number of Taps', NUM_TAPS;
+        'Coefficient Format', 'Q15';
+        'Start Frequency (Hz)', START_FREQ;
+        'Stop Frequency (Hz)', STOP_FREQ;
+        'Frequency Step (Hz)', FREQ_STEP;
+        'Peak Amplitude', AMPLITUDE;
+        'Samples per Frequency', SAMPLES_PER_FREQ;
+        'Number of Frequencies', NUM_FREQS;
+        'Total Samples', TOTAL_SAMPLES;
+        'Settling Samples Ignored', SETTLING_SAMPLES;
+        'Mismatch Count', mismatch_count;
+        'Maximum Error', max_error;
+        'Mean Absolute Error', mean_error
+    };
+
+    try
+
+        xlswrite(filename, results_cell, 'Results');
+        xlswrite(filename, coeff_cell, 'Coefficients');
+        xlswrite(filename, frequency_cell, 'Frequency Response');
+        xlswrite(filename, summary_cell, 'Summary');
+
+        fprintf('\nExcel file saved successfully:\n%s\n', filename);
+
+    catch
+
+        warning('Excel export failed. Saving CSV files instead.');
+
+        csvwrite(fullfile(save_folder, 'FIR_Results.csv'), results_data);
+        csvwrite(fullfile(save_folder, 'FIR_Coefficients.csv'), coeff_data);
+        csvwrite(fullfile(save_folder, 'FIR_Frequency_Response.csv'), frequency_summary);
+
+        fprintf('\nCSV files saved successfully in:\n%s\n', save_folder);
+
+    end
+
 end
-
-
-% =========================================================
-% 6. GENERATE EXCEL REPORT
-% =========================================================
-
-sample_index = (0:NUM_SAMPLES-1)';
-
-result_table = [sample_index, ...
-                samples, ...
-                matlab_float_output, ...
-                matlab_fixed_output, ...
-                fpga_output, ...
-                error_signal, ...
-                absolute_error];
-
-result_header = { ...
-    'Sample_Index', ...
-    'Input_Sample', ...
-    'MATLAB_Float_Output', ...
-    'MATLAB_Fixed_Output', ...
-    'FPGA_Output', ...
-    'Error', ...
-    'Absolute_Error'};
-
-coeff_table = [(0:NUM_TAPS-1)', ...
-               h(:), ...
-               h_fixed(:)];
-
-coeff_header = { ...
-    'Tap_Index', ...
-    'Floating_Point_Coefficient', ...
-    'Fixed_Point_Q15'};
-
-summary_header = {'Parameter','Value'};
-
-summary_data = { ...
-    'Sampling_Frequency_Hz', Fs; ...
-    'Cutoff_Frequency_Hz', Fc; ...
-    'Number_of_Taps', NUM_TAPS; ...
-    'Coefficient_Width', B; ...
-    'Coefficient_Format', 'Q15'; ...
-    'Number_of_Samples', NUM_SAMPLES; ...
-    'Maximum_Absolute_Error', max_error; ...
-    'Mean_Absolute_Error', mean_error; ...
-    'Mismatched_Samples', mismatch_count};
-
-excel_file = 'FIR_FPGA_Comparison.xlsx';
-
-try
-
-    xlswrite(excel_file, result_header, 'Results', 'A1');
-    xlswrite(excel_file, result_table, 'Results', 'A2');
-
-    xlswrite(excel_file, coeff_header, 'Coefficients', 'A1');
-    xlswrite(excel_file, coeff_table, 'Coefficients', 'A2');
-
-    xlswrite(excel_file, summary_header, 'Summary', 'A1');
-    xlswrite(excel_file, summary_data, 'Summary', 'A2');
-
-    fprintf('\nExcel report generated: %s\n', excel_file);
-
-catch
-
-    warning('Excel export failed. Creating CSV files.');
-
-    csvwrite('FIR_FPGA_Results.csv', result_table);
-    csvwrite('FIR_Coefficients.csv', coeff_table);
-
-end
-
-
-% =========================================================
-% 7. PLOT INPUT AND OUTPUT
-% =========================================================
+%% =========================================================
+% 12. PLOT INPUT SIGNAL
+% ==========================================================
 
 figure;
 
-subplot(3,1,1);
+plot((0:TOTAL_SAMPLES-1)/Fs, input_signal);
 
-plot(t, samples);
-title('Original Input Signal');
-xlabel('Time (seconds)');
-ylabel('Amplitude');
 grid on;
 
-subplot(3,1,2);
+xlabel('Time (seconds)');
+ylabel('Amplitude');
 
-plot(t, matlab_fixed_output, 'b');
+title('DDS Input Signal - Frequency Sweep');
+
+
+%% =========================================================
+% 13. PLOT MATLAB AND FPGA OUTPUT
+% ==========================================================
+
+figure;
+
+plot(1:TOTAL_SAMPLES, matlab_fixed_output, 'b');
 hold on;
-plot(t, fpga_output, 'r--');
 
-title('MATLAB Fixed-Point vs FPGA FIR Output');
-xlabel('Time (seconds)');
+plot(1:TOTAL_SAMPLES, fpga_output, 'r--');
+
+grid on;
+
+xlabel('Sample Index');
 ylabel('Amplitude');
 
-legend('MATLAB Reference','FPGA Output');
+title('MATLAB Fixed-Point Output vs FPGA Output');
+
+legend('MATLAB Fixed-Point', 'FPGA');
+
+
+%% =========================================================
+% 14. PLOT OUTPUT ERROR
+% ==========================================================
+
+figure;
+
+plot(1:TOTAL_SAMPLES, error_signal);
+
 grid on;
 
-subplot(3,1,3);
-
-plot(t, error_signal);
-
-title('FPGA vs MATLAB Error');
-xlabel('Time (seconds)');
+xlabel('Sample Index');
 ylabel('Error');
+
+title('MATLAB Fixed-Point vs FPGA Error');
+
+
+%% =========================================================
+% 15. PLOT FIR FREQUENCY RESPONSE
+% ==========================================================
+
+figure;
+
+plot(freq_list, gain_matlab_db, 'b-o');
+hold on;
+
+plot(freq_list, gain_fpga_db, 'r--s');
+
 grid on;
 
-fprintf('\nComplete FIR experiment finished!\n');
+xlabel('Input Frequency (Hz)');
+ylabel('Gain (dB)');
+
+title('FIR Filter Frequency Response');
+
+legend('MATLAB Fixed-Point', 'FPGA');
+
+xlim([START_FREQ STOP_FREQ]);
+
+
+%% =========================================================
+% 16. FINAL STATUS
+% ==========================================================
+
+fprintf('\n========== TEST COMPLETED ==========\n');
+
+fprintf('Frequency sweep : %d Hz to %d Hz\n', ...
+    START_FREQ, STOP_FREQ);
+
+fprintf('Frequency step : %d Hz\n', FREQ_STEP);
+
+fprintf('Total samples  : %d\n', TOTAL_SAMPLES);
+
+fprintf('Mismatch count : %d\n', mismatch_count);
+
+fprintf('Maximum error  : %f\n', max_error);
+
+fprintf('Mean error     : %f\n', mean_error);
+
+fprintf('Results saved in: %s\n', filename);
