@@ -9,8 +9,8 @@ close all;
 
 Fs = 1000;                 % Sampling frequency (Hz)
 
-START_FREQ = 200;           % Starting frequency (Hz)
-STOP_FREQ  = 500;          % Ending frequency (Hz)
+START_FREQ = 10;           % Starting frequency (Hz)
+STOP_FREQ  = 300;          % Ending frequency (Hz)
 FREQ_STEP  = 10;           % Frequency increment (Hz)
 
 AMPLITUDE = 1000;          % Peak amplitude
@@ -31,16 +31,17 @@ fprintf('Samples per Frequency: %d\n', SAMPLES_PER_FREQ);
 fprintf('Total Samples        : %d\n', TOTAL_SAMPLES);
 
 
+
 %% =========================================================
 % 2. FIR COEFFICIENT GENERATION
 % ==========================================================
 
-NUM_TAPS = 4;
-Fc = 100;                   % FIR cutoff frequency (Hz)
-fprintf('Cutt off frequency        : %d\n',Fc);
+NUM_TAPS = 51;
+Fc = 108;                   % Tuned so -3 dB cutoff occurs at 100 Hz for 51-tap Hamming window
+fprintf('Cutoff frequency : %d Hz\n', Fc);
 
 B = 16;
-Q = 2^(B-1);               % Q15 scaling factor
+Q = 2^(B-1);
 
 if Fc <= 0 || Fc >= Fs/2
     error('Cutoff frequency must be between 0 and Fs/2.');
@@ -52,8 +53,14 @@ M = (NUM_TAPS - 1)/2;
 
 for k = 0:NUM_TAPS-1
 
+    n = k - M;
+
     % Ideal low-pass impulse response
-    hd = sin(2*pi*Fc/Fs*(k-M)) / (pi*(k-M));
+    if n == 0
+        hd = 2*Fc/Fs;
+    else
+        hd = sin(2*pi*Fc/Fs*n) / (pi*n);
+    end
 
     % Hamming window
     w = 0.54 - 0.46*cos(2*pi*k/(NUM_TAPS-1));
@@ -68,7 +75,11 @@ h = h/sum(h);
 % Convert floating-point coefficients to Q15
 h_fixed = round(h*Q);
 
-% Check signed 16-bit coefficient range
+% Check coefficients
+if any(isnan(h)) || any(isinf(h))
+    error('Invalid FIR coefficients detected.');
+end
+
 if any(h_fixed > 32767) || any(h_fixed < -32768)
     error('A coefficient is outside the signed 16-bit range.');
 end
@@ -76,9 +87,12 @@ end
 fprintf('\n========== FIR COEFFICIENTS ==========\n');
 
 for k = 1:NUM_TAPS
-    fprintf('h(%d) = %f, Q15 = %d\n', ...
+    fprintf('h(%d) = %.8f, Q15 = %d\n', ...
         k, h(k), h_fixed(k));
 end
+
+fprintf('\nSum of floating coefficients = %.10f\n', sum(h));
+fprintf('Sum of Q15 coefficients = %d\n', sum(h_fixed));
 
 
 %% =========================================================
@@ -174,7 +188,7 @@ fprintf('MATLAB reference calculation completed.\n');
 % 5. UART CONFIGURATION
 % ==========================================================
 
-COM_PORT = 'COM10';
+COM_PORT = 'COM3';
 BAUD_RATE = 115200;
 
 existing_ports = instrfind('Port', COM_PORT);
@@ -332,10 +346,10 @@ fprintf('Mean Absolute Error : %f\n', mean_error);
 % 9. FREQUENCY RESPONSE CALCULATION
 % ==========================================================
 
-% Ignore the first 16 samples of every block.
-% This reduces the effect of the FIR history at block boundaries.
+% Ignore the first 50 samples of every block (NUM_TAPS - 1).
+% This eliminates the 51-tap FIR transient at block boundaries.
 
-SETTLING_SAMPLES = 16;
+SETTLING_SAMPLES = 50;
 
 input_amplitude = zeros(NUM_FREQS, 1);
 matlab_amplitude = zeros(NUM_FREQS, 1);
