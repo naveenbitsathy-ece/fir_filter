@@ -1,0 +1,7 @@
+Gain is the ratio of output signal amplitude to input signal amplitude. It tells us how much a filter allows a signal to pass, amplifies it, or attenuates it.
+
+Gain	|Meaning        	Explanation
+
+G > 1	|Amplification	  Output amplitude increases
+G = 1	|Unity gain   	  Input and output amplitudes are equal
+G < 1	|Attenuation	    Output amplitude decreases
