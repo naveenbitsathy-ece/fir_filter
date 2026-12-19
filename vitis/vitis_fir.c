@@ -25,11 +25,16 @@
 /* GPIO mapping */
 
 #define COEFF_ADDR_SHIFT        16U
-#define COEFF_WE_MASK           (1U << 18)
-#define SAMPLE_VALID_MASK       (1U << 19)
+#define COEFF_WE_MASK           (1U << 22)
+#define SAMPLE_VALID_MASK       (1U << 23)
 #define RESULT_VALID_MASK       (1U << 16)
 
-#define COEFF_COUNT             4U
+#define COEFF_COUNT             51U
+
+/* Framed UART session commands */
+#define CMD_START_SESSION       0x43U   /* 'C': Load 51 coefficients and clear FIR delay line */
+#define CMD_PROCESS_SAMPLE      0x53U   /* 'S': Process one signed 16-bit sample */
+#define RSP_SESSION_READY       0x52U   /* 'R': Coefficients loaded and delay line cleared */
 
 #define UART_BAUDRATE           115200U
 #define UART_TIMEOUT_COUNT      100000000U
@@ -65,6 +70,14 @@ static int init_uart(void)
     if (XUartPs_SetBaudRate(
             &Uart, UART_BAUDRATE) != XST_SUCCESS)
         return XST_FAILURE;
+
+    /* Drain any stale bytes left in UART RX FIFO */
+    {
+        u8 dummy;
+        while (XUartPs_Recv(&Uart, &dummy, 1U) > 0U)
+        {
+        }
+    }
 
     return XST_SUCCESS;
 }
@@ -269,7 +282,7 @@ static int process_sample(u16 sample, u16 *result)
     );
 
     /* -----------------------------------------------
-       STEP 2: Assert sample_valid (bit 19)
+       STEP 2: Assert sample_valid (bit 23)
        ----------------------------------------------- */
 
     XGpio_DiscreteWrite(
@@ -355,16 +368,58 @@ static int process_sample(u16 sample, u16 *result)
 
 
 /* =====================================================
+   FLUSH FPGA FIR DELAY LINE TO ZERO
+   ===================================================== */
+
+static int flush_fir_delay_line(void)
+{
+    u32 i;
+    u16 dummy_result;
+
+    for (i = 0U; i < COEFF_COUNT; i++)
+    {
+        if (process_sample(0U, &dummy_result) != XST_SUCCESS)
+            return XST_FAILURE;
+    }
+
+    return XST_SUCCESS;
+}
+
+
+/* =====================================================
+   START NEW FIR SESSION: LOAD COEFFS & RESET HISTORY
+   ===================================================== */
+
+static int start_fir_session(void)
+{
+    u32 i;
+    u16 coefficient;
+    u8 ack = (u8)RSP_SESSION_READY;
+
+    for (i = 0U; i < COEFF_COUNT; i++)
+    {
+        if (receive_word(&coefficient) != XST_SUCCESS)
+            return XST_FAILURE;
+
+        load_coefficient(i, coefficient);
+    }
+
+    if (flush_fir_delay_line() != XST_SUCCESS)
+        return XST_FAILURE;
+
+    return uart_write_exact(&ack, 1U);
+}
+
+
+/* =====================================================
    MAIN PROGRAM
    ===================================================== */
 
 int main(void)
 {
-    u32 i;
-
-    u16 coefficient;
     u16 sample;
     u16 result;
+    u8 cmd;
 
     /* -----------------------------------------------
        STEP 1: Initialize GPIO
@@ -407,44 +462,43 @@ int main(void)
         return XST_FAILURE;
 
     /* -----------------------------------------------
-       STEP 3: Receive and load four coefficients
-       ----------------------------------------------- */
-
-    for (i = 0; i < COEFF_COUNT; i++)
-    {
-        if (receive_word(&coefficient) != XST_SUCCESS)
-            return XST_FAILURE;
-
-        load_coefficient(i, coefficient);
-    }
-
-    /* -----------------------------------------------
-       STEP 4: Receive and process samples continuously
+       STEP 3: Handle session initialization and sample requests
        ----------------------------------------------- */
 
     while (1)
     {
-        /* Receive sample from MATLAB */
+        /* Wait for packet command byte ('C' or 'S') */
 
-        if (receive_word(&sample) != XST_SUCCESS)
-            return XST_FAILURE;
-
-        /* Process sample using FPGA FIR */
-
-        if (process_sample(sample, &result) != XST_SUCCESS)
-        {
-            /* Error indication */
-
-            if (send_word(0xFFFFU) != XST_SUCCESS)
-                return XST_FAILURE;
-
+        if (uart_read_exact(&cmd, 1U) != XST_SUCCESS)
             continue;
+
+        if (cmd == (u8)CMD_START_SESSION)
+        {
+            if (start_fir_session() != XST_SUCCESS)
+                continue;
         }
+        else if (cmd == (u8)CMD_PROCESS_SAMPLE)
+        {
+            /* Receive sample from MATLAB */
 
-        /* Send FIR output to MATLAB */
+            if (receive_word(&sample) != XST_SUCCESS)
+                continue;
 
-        if (send_word(result) != XST_SUCCESS)
-            return XST_FAILURE;
+            /* Process sample using FPGA FIR */
+
+            if (process_sample(sample, &result) != XST_SUCCESS)
+            {
+                /* Error indication */
+
+                (void)send_word(0xFFFFU);
+                continue;
+            }
+
+            /* Send FIR output to MATLAB */
+
+            if (send_word(result) != XST_SUCCESS)
+                continue;
+        }
     }
 
     return XST_SUCCESS;

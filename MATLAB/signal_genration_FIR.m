@@ -9,8 +9,8 @@ close all;
 
 Fs = 1000;                 % Sampling frequency (Hz)
 
-START_FREQ = 10;           % Starting frequency (Hz)
-STOP_FREQ  = 300;          % Ending frequency (Hz)
+START_FREQ = 100;           % Starting frequency (Hz)
+STOP_FREQ  = 500;          % Ending frequency (Hz)
 FREQ_STEP  = 10;           % Frequency increment (Hz)
 
 AMPLITUDE = 1000;          % Peak amplitude
@@ -37,7 +37,7 @@ fprintf('Total Samples        : %d\n', TOTAL_SAMPLES);
 % ==========================================================
 
 NUM_TAPS = 51;
-Fc = 108;                   % Tuned so -3 dB cutoff occurs at 100 Hz for 51-tap Hamming window
+Fc = 209;                   % Tuned so -3 dB cutoff occurs at 100 Hz for 51-tap Hamming window
 fprintf('Cutoff frequency : %d Hz\n', Fc);
 
 B = 16;
@@ -223,6 +223,9 @@ fprintf('UART connected successfully.\n');
 
 fprintf('\nSending FIR coefficients to FPGA...\n');
 
+% Notify Vitis to start a new FIR session (load coefficients + clear delay line)
+fwrite(sp, uint8('C'), 'uint8');
+
 for k = 1:NUM_TAPS
 
     % Preserve signed 16-bit coefficient bit pattern
@@ -238,7 +241,28 @@ for k = 1:NUM_TAPS
 
 end
 
-fprintf('All coefficients transmitted.\n');
+% Wait for Vitis acknowledgement that coefficients are loaded and delay line is cleared
+start_wait = tic;
+
+while sp.BytesAvailable < 1
+
+    if toc(start_wait) > 5
+        fclose(sp);
+        delete(sp);
+        error('UART timeout waiting for FPGA session acknowledgement.');
+    end
+
+end
+
+session_ack = fread(sp, 1, 'uint8');
+
+if isempty(session_ack) || session_ack(1) ~= uint8('R')
+    fclose(sp);
+    delete(sp);
+    error('Unexpected FPGA session acknowledgement received.');
+end
+
+fprintf('All coefficients transmitted and FPGA FIR history cleared.\n');
 
 
 %% =========================================================
@@ -258,8 +282,8 @@ drawnow;
     % Convert to two little-endian bytes
     sample_bytes = typecast(sample_word, 'uint8');
 
-    % Send input sample
-    fwrite(sp, sample_bytes, 'uint8');
+    % Send sample command ('S') followed by 2-byte signed 16-bit sample
+    fwrite(sp, [uint8('S'), sample_bytes], 'uint8');
 
     % Wait for two output bytes
     start_wait = tic;
